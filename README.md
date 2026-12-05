@@ -173,12 +173,22 @@ print(E.fmt_result(E.run('SELECT code_name, age FROM adventurer ORDER BY age LIM
 ## 测试
 
 ```bash
-lua tools/verify_q042.lua .          # 42 道教学题全量回归
-lua tools/verify_sql_dialect.lua .   # 85 条方言断言
-lua examples/basic.lua               # 可运行示例
+lua tools/verify_q042.lua .              # 42 道教学题全量回归
+lua tools/verify_sql_dialect.lua .       # 85 条方言断言
+lua examples/basic.lua                   # 可运行示例
+python tools/verify_against_sqlite.py    # 与 SQLite 对拍（71 条 SQL）
 ```
 
-CI 在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) 三个版本上运行同一组断言（配置见 [.github/workflows/test.yml](.github/workflows/test.yml)）。
+**与 SQLite 对拍**：`verify_against_sqlite.py` 把示例数据导入一个内存 SQLite，然后对同一批 SQL 分别在两个引擎上执行，逐格比较结果。
+
+```bash
+python tools/verify_against_sqlite.py --verbose      # 打印每条查询的结果
+python tools/verify_against_sqlite.py --queries my.txt  # 用自己的 SQL 文件
+```
+
+两边本就不同的查询（整数除法、`CONCAT` 遇 NULL、SQLite 缺失的函数等）会在脚本里按已知差异清单跳过，并打印跳过原因，不会假装通过。
+
+CI 在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) 三个版本上运行同一组断言，另有独立的对拍任务（配置见 [.github/workflows/test.yml](.github/workflows/test.yml)）。
 
 README 里提到的能力都有对应断言覆盖，改动引擎后跑一遍即可确认没有回归。
 
@@ -194,6 +204,14 @@ README 里提到的能力都有对应断言覆盖，改动引擎后跑一遍即�
 | [data_tables.lua](src/modules/data_tables.lua) | 315 | 示例数据集（14 张表） |
 | [questions.lua](src/modules/questions.lua) | 1242 | 42 道教学题（含参考答案与预期结果） |
 | [session.lua](src/modules/session.lua) | 1831 | 游戏关卡会话逻辑（可选，库使用不需要） |
+
+验证工具：
+
+| 文件 | 用途 |
+|---|---|
+| [verify_q042.lua](tools/verify_q042.lua) | 42 道教学题全量回归 |
+| [verify_sql_dialect.lua](tools/verify_sql_dialect.lua) | 85 条方言与错误处理断言 |
+| [verify_against_sqlite.py](tools/verify_against_sqlite.py) | 与 SQLite 对拍，逐格比较结果 |
 
 ## 许可
 

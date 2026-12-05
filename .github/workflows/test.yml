@@ -35,6 +35,20 @@ jobs:
       - name: 可运行示例
         run: lua examples/basic.lua
 
+  oracle:
+    # 用 SQLite 当标准答案对拍：同一批 SQL 两边各跑一遍，逐格比较
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leafo/gh-actions-lua@v13
+        with:
+          luaVersion: '5.4'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: 与 SQLite 对拍
+        run: python tools/verify_against_sqlite.py
+
   syntax:
     runs-on: ubuntu-latest
     steps:

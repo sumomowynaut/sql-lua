@@ -1,6 +1,11 @@
 # SQL-lua — 纯 Lua 的 SQL 查询引擎
 
-一个用纯 Lua 从零实现的 SQL 引擎：**词法分析 → 语法分析 → 执行 → 判题**，零外部依赖，不绑定 SQLite / MySQL。
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Lua](https://img.shields.io/badge/Lua-5.3%20%7C%205.4%20%7C%20LuaJIT-blue.svg)](https://www.lua.org/)
+[![CI](https://github.com/sumomowynaut/sql-lua/actions/workflows/test.yml/badge.svg)](https://github.com/sumomowynaut/sql-lua/actions/workflows/test.yml)
+[![No Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)]()
+
+一个用纯 Lua 从零实现的 SQL 引擎：**词法分析 → 语法分析 → 执行 → 判题**，零外部依赖，不绑定 [SQLite](https://sqlite.org) / [MySQL](https://dev.mysql.com)。
 
 为「让用户在游戏里写 SQL」而生：教学关卡、沙箱查询、配置检索、在线判题。
 
@@ -26,11 +31,13 @@ print(E.fmt_result(r))
 
 ## 它是什么
 
-一个嵌入式查询引擎：输入 SQL 字符串，输出结果集。约 3,600 行纯 Lua，零 C 扩展，可在 Lua 5.3 / 5.4 / LuaJIT / fengari（WASM）上运行，数据存在内存的 Lua table 里。
+一个嵌入式查询引擎：输入 SQL 字符串，输出结果集。引擎核心约 3,800 行纯 Lua，零 C 扩展，可在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) / [fengari](https://github.com/fengari-lua/fengari)（WASM）上运行，数据存在内存的 Lua table 里。
 
-它**不是**数据库 —— 没有存储引擎、事务、索引、查询计划和代价优化。它解决的是「让非程序员安全地查一批数据」，不是「替代 SQLite」。
+它**不是**数据库 —— 没有存储引擎、事务、索引、查询计划和代价优化。它解决的是「让非程序员安全地查一批数据」，不是「替代 [SQLite](https://sqlite.org)」。
 
 > 本引擎最初为《原神》千星奇域的「SQL 委托簿」教学关卡而写，现已抽离为不依赖任何游戏 API 的独立库。
+>
+> 想看代码？直接跳到 [src/modules](src/modules)，或先跑 [examples/basic.lua](examples/basic.lua)。
 
 ## 能力
 
@@ -57,7 +64,7 @@ print(E.fmt_result(r))
 
 ### 判题器（独立模块）
 
-`sql_judge` 只做「两份结果集是否等价」，不依赖执行引擎。做 SQL 教学 / 在线判题 / 面试题的产品可以单独拿走。
+[`sql_judge`](src/modules/sql_judge.lua) 只做「两份结果集是否等价」，不依赖执行引擎。做 SQL 教学 / 在线判题 / 面试题的产品可以单独拿走。
 
 ```lua
 local J = require('sql_judge')
@@ -76,7 +83,7 @@ local ok, diff = J.judge(playerResult, expectedResult, ordered)
 
 ## 为什么用这个而不是 SQLite
 
-| | SQL-lua | lsqlite3 |
+| | SQL-lua | [lsqlite3](https://github.com/LuaDist/lsqlite3) |
 |---|---|---|
 | 依赖 | 纯 Lua，零依赖 | C 扩展，需编译 |
 | 可移植 | 任意 Lua 运行时（含 fengari/WASM） | 需原生编译 |
@@ -124,7 +131,7 @@ local ok, diff = J.judge(playerResult, expectedResult, ordered)
 | 事务 / 并发 / 持久化 | 内存表，无存储层 |
 | 注释 `--` / `/* */` | 词法层不支持 |
 
-**性能边界**：嵌套循环 + 全表扫描。5,000 行规模 25–55 ms 可接受；10 万行以上会明显吃力。不要用于分析型负载。
+**性能边界**：嵌套循环 + 全表扫描。5,000 行规模 25–55 ms 可接受；10 万行以上会明显吃力。不要用于分析型负载。需要这类能力时，[SQLite](https://sqlite.org) 或 [lsqlite3](https://github.com/LuaDist/lsqlite3) 更合适。
 
 ## 安装
 
@@ -158,31 +165,30 @@ print(E.fmt_result(E.run('SELECT code_name, age FROM adventurer ORDER BY age LIM
 
 ```bash
 lua tools/verify_q042.lua .          # 42 道教学题全量回归
-lua tools/verify_sql_dialect.lua .   # 59 条方言断言
+lua tools/verify_sql_dialect.lua .   # 68 条方言断言
 lua examples/basic.lua               # 可运行示例
 ```
 
-CI 在 Lua 5.3 / 5.4 / LuaJIT 三个版本上跑同一组断言（见 `.github/workflows/test.yml`）。
+CI 在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) 三个版本上跑同一组断言（见 [.github/workflows/test.yml](.github/workflows/test.yml)）。
 
 每条 README 里声称的能力都有对应断言，改动引擎后跑一遍即可确认没有回归。
 
 ## 目录
 
-```
-src/modules/
-  sql_lexer.lua     词法分析（UTF-8 感知、关键字表、安全拦截）
-  sql_parser.lua    递归下降语法分析 → AST
-  sql_exec.lua      关系代数执行（JOIN / 分组 / 窗口 / 集合运算）
-  sql_judge.lua     结果集判题器（独立模块）
-  sql_engine.lua    对外入口（run / judge / fmt_result）
-  data_tables.lua   示例数据集（14 张表）
-  questions.lua     42 道教学题（含参考答案与预期结果）
-tools/              构建与门禁
-```
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| [sql_lexer.lua](src/modules/sql_lexer.lua) | 333 | 词法分析（UTF-8 感知、关键字表、安全拦截） |
+| [sql_parser.lua](src/modules/sql_parser.lua) | 950 | 递归下降语法分析 → AST |
+| [sql_exec.lua](src/modules/sql_exec.lua) | 2144 | 关系代数执行（JOIN / 分组 / 窗口 / 集合运算） |
+| [sql_judge.lua](src/modules/sql_judge.lua) | 176 | 结果集判题器（可独立使用） |
+| [sql_engine.lua](src/modules/sql_engine.lua) | 161 | 对外入口（`run` / `judge` / `fmt_result`） |
+| [data_tables.lua](src/modules/data_tables.lua) | 315 | 示例数据集（14 张表） |
+| [questions.lua](src/modules/questions.lua) | 1242 | 42 道教学题（含参考答案与预期结果） |
+| [session.lua](src/modules/session.lua) | 1831 | 游戏关卡会话逻辑（可选，库使用不需要） |
 
 ## 许可
 
-MIT
+本项目采用 [MIT 许可证](LICENSE)。
 
 ---
 

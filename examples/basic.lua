@@ -1,8 +1,10 @@
--- 最小示例：加载引擎，跑一条查询，打印结果。
--- 运行：lua examples/basic.lua   （在仓库根目录）
+-- 示例：加载引擎，执行查询，比较结果集，查看错误提示。
 --
--- 引擎模块用 MODS 表 + 假 require 内联，适配「没有 require」的沙箱环境；
--- 这里给出在普通 Lua 里加载它们的最小引导代码。
+-- 运行（在仓库根目录）：
+--   lua examples/basic.lua
+--
+-- 引擎模块通过 MODS 表和替代版 require 相互引用，以适配没有 require 的
+-- 沙箱环境。下面是在普通 Lua 中加载它们所需的最少代码。
 
 local root = (arg and arg[1] or '.'):gsub('/$', '') .. '/'
 
@@ -23,7 +25,7 @@ end
 local E = MODS.sql_engine
 local J = MODS.sql_judge
 
--- 1) 跑一条查询
+-- 1) 执行查询
 local r = E.run([[
   SELECT a.region, COUNT(*) AS n, ROUND(AVG(a.age), 1) AS avg_age
   FROM adventurer a
@@ -37,15 +39,15 @@ local r = E.run([[
 print('== 查询结果 ==')
 print(E.fmt_result(r))
 
--- 2) 判题：和预期结果集比较
+-- 2) 比较结果集：与预期答案对比，忽略行序
 local expected = {
   cols = { 'region', 'n', 'avg_age' },
   rows = { { '蒙德', 5, 20.6 }, { '璃月', 3, 23 }, { '枫丹', 2, 26 } },
 }
 local ok, diff = J.judge(r, expected, false)
-print('\n== 判题 ==')
-print(ok and ('通过：' .. diff) or ('不通过：' .. diff))
+print('\n== 结果比较 ==')
+print(ok and ('一致：' .. diff) or ('不一致：' .. diff))
 
--- 3) 错误信息是产品级的：写错列名会给出建议
-print('\n== 错误提示示例 ==')
+-- 3) 错误提示：列名写错时会给出最接近的候选和可用列
+print('\n== 错误提示 ==')
 print(E.friendly(E.run('SELECT code_nam FROM adventurer')))

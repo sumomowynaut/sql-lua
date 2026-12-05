@@ -174,7 +174,7 @@ print(E.fmt_result(E.run('SELECT code_name, age FROM adventurer ORDER BY age LIM
 
 ```bash
 lua tools/verify_q042.lua .          # 42 道教学题全量回归
-lua tools/verify_sql_dialect.lua .   # 68 条方言断言
+lua tools/verify_sql_dialect.lua .   # 85 条方言断言
 lua examples/basic.lua               # 可运行示例
 ```
 
@@ -202,3 +202,5 @@ README 里提到的能力都有对应断言覆盖，改动引擎后跑一遍即�
 ---
 
 本项目为独立实现，未使用任何第三方 SQL 引擎代码。
+
+开发过程中使用了 [Claude Code](https://claude.com/claude-code) 辅助：代码重构、SQL 方言补全、与 SQLite 的结果对拍、回归断言编写和文档整理。所有设计与取舍由作者决定，提交记录中标注了参与协作的提交。

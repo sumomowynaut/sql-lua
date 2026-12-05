@@ -433,8 +433,17 @@ local function lookupColumn(env, tableAlias, colName)
     if not err then return v, nil, nm end
   end
 
+  -- 无表限定时，把涉及的台账名也带上，否则用户不知道是在哪张表里找的
   local sg = suggestName(colName, allCols)
-  return nil, fail("E004", "没有「" .. colName .. "」这一栏", nil,
+  local names = {}
+  for _, src in pairs(env.sources or {}) do
+    if src and src.name and not names[src.name] then
+      names[#names + 1] = src.name
+    end
+  end
+  table.sort(names)
+  local scope = #names > 0 and ("（在 " .. table.concat(names, "、") .. " 里都没找到）") or ""
+  return nil, fail("E004", "没有「" .. colName .. "」这一栏" .. scope, nil,
     (sg and ("是不是想写 " .. sg .. "？") or "")
     .. (#allCols > 0 and ("可用列：" .. table.concat(allCols, "、")) or "检查列名拼写"))
 end
@@ -618,9 +627,12 @@ local function computeAgg(aggNode, rows, env, ctx)
 end
 
 -- 标量函数
+-- 参数求值出错时抛出 { __sql_err = err }，由 evalExpr 的 func 分支 pcall 捕获后继续上抛。
+-- 之前这里直接 `local v = evalExpr(...)`，err 被丢掉，函数静默拿到 NULL。
 local function callScalar(name, args, env, ctx)
   local function arg(i)
-    local v = evalExpr(args[i], env, ctx)
+    local v, err = evalExpr(args[i], env, ctx)
+    if err then error({ __sql_err = err }, 0) end
     if v == nil then return NULL end
     return v
   end
@@ -962,8 +974,15 @@ evalExpr = function(node, env, ctx)
     if v == nil then return NULL end
     return v
   end
+  -- 子表达式求值：必须把错误继续往上抛。
+  -- 直接写 `local a = evalExpr(...)` 会丢掉第二个返回值 err，错误变成 nil，
+  -- 随后被 NULL 短路或 toStr 转成字符串 "nil"，查询静默返回错误结果。
+  local function sub(node2, env2)
+    return evalExpr(node2, env2 or env, ctx)
+  end
   if k == "neg" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     if v == NULL then return NULL end
     local n = toNum(v)
     if not n then return NULL end
@@ -971,7 +990,8 @@ evalExpr = function(node, env, ctx)
   end
 
   if k == "cast" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     if v == NULL or v == nil then return NULL end
     local ty = node.target
     if ty == "CHAR" then
@@ -1028,8 +1048,10 @@ evalExpr = function(node, env, ctx)
   end
 
   if k == "bin" then
-    local a = evalExpr(node.a, env, ctx)
-    local b = evalExpr(node.b, env, ctx)
+    local a, aerr = sub(node.a)
+    if aerr then return nil, aerr end
+    local b, berr = sub(node.b)
+    if berr then return nil, berr end
     if a == NULL or b == NULL then return NULL end
     local na, nb = toNum(a), toNum(b)
     if not na or not nb then
@@ -1054,8 +1076,9 @@ evalExpr = function(node, env, ctx)
   if k == "cmp" then
     -- 先求右值（子查询可能报「多行」错误），再走 NULL 短路，
     -- 否则 NULL 短路会掩盖子查询的结构性错误。
-    local a = evalExpr(node.a, env, ctx)
-    local b, berr = evalExpr(node.b, env, ctx)
+    local a, aerr = sub(node.a)
+    if aerr then return nil, aerr end
+    local b, berr = sub(node.b)
     if berr then return nil, berr end
     -- NULL 参与比较 -> 未知 -> 不选中
     if a == NULL or b == NULL then return NULL end
@@ -1083,38 +1106,45 @@ evalExpr = function(node, env, ctx)
 
   if k == "and" then
     -- 三值逻辑：false 短路；NULL 要记住
-    local a = evalExpr(node.a, env, ctx)
+    local a, aerr = sub(node.a)
+    if aerr then return nil, aerr end
     if a ~= NULL and not truthy(a) then return false end
-    local b = evalExpr(node.b, env, ctx)
+    local b, berr = sub(node.b)
+    if berr then return nil, berr end
     if b ~= NULL and not truthy(b) then return false end
     if a == NULL or b == NULL then return NULL end
     return true
   end
 
   if k == "or" then
-    local a = evalExpr(node.a, env, ctx)
+    local a, aerr = sub(node.a)
+    if aerr then return nil, aerr end
     if a ~= NULL and truthy(a) then return true end
-    local b = evalExpr(node.b, env, ctx)
+    local b, berr = sub(node.b)
+    if berr then return nil, berr end
     if b ~= NULL and truthy(b) then return true end
     if a == NULL or b == NULL then return NULL end
     return false
   end
 
   if k == "not" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     if v == NULL then return NULL end
     return not truthy(v)
   end
 
   if k == "isnull" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     local isn = (v == NULL or v == nil)
     if node.neg then return not isn end
     return isn
   end
 
   if k == "isbool" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     if v == NULL then return false end
     local t = truthy(v)
     if node.neg then return t ~= node.val end
@@ -1122,9 +1152,12 @@ evalExpr = function(node, env, ctx)
   end
 
   if k == "between" then
-    local v = evalExpr(node.e, env, ctx)
-    local lo = evalExpr(node.lo, env, ctx)
-    local hi = evalExpr(node.hi, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
+    local lo, loerr = sub(node.lo)
+    if loerr then return nil, loerr end
+    local hi, hierr = sub(node.hi)
+    if hierr then return nil, hierr end
     if v == NULL or lo == NULL or hi == NULL then return NULL end
     local c1 = cmp(v, lo)
     local c2 = cmp(v, hi)
@@ -1135,7 +1168,8 @@ evalExpr = function(node, env, ctx)
   end
 
   if k == "in" then
-    local v = evalExpr(node.e, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
     if v == NULL then return NULL end
     local hit = false
     local sawNull = false
@@ -1152,7 +1186,8 @@ evalExpr = function(node, env, ctx)
       end
     else
       for _, item in ipairs(node.list) do
-        local iv = evalExpr(item, env, ctx)
+        local iv, ierr = sub(item)
+        if ierr then return nil, ierr end
         if iv == NULL then sawNull = true
         else
           local c = cmp(v, iv)
@@ -1166,8 +1201,10 @@ evalExpr = function(node, env, ctx)
   end
 
   if k == "like" then
-    local v = evalExpr(node.e, env, ctx)
-    local p = evalExpr(node.pat, env, ctx)
+    local v, verr = sub(node.e)
+    if verr then return nil, verr end
+    local p, perr = sub(node.pat)
+    if perr then return nil, perr end
     if v == NULL or p == NULL then return NULL end
     local s, pat = toStr(v), toStr(p)
     if not s or not pat then return NULL end
@@ -1213,11 +1250,16 @@ evalExpr = function(node, env, ctx)
 
   if k == "case" then
     local baseVal = nil
-    if node.base then baseVal = evalExpr(node.base, env, ctx) end
+    if node.base then
+      local bv, berr = sub(node.base)
+      if berr then return nil, berr end
+      baseVal = bv
+    end
     for _, w in ipairs(node.whens) do
       local cv
       if baseVal ~= nil then
-        local wv = evalExpr(w.cond, env, ctx)
+        local wv, werr = sub(w.cond)
+        if werr then return nil, werr end
         if baseVal == NULL or wv == NULL then
           cv = false
         else
@@ -1225,13 +1267,15 @@ evalExpr = function(node, env, ctx)
           cv = (c == 0)
         end
       else
-        cv = evalExpr(w.cond, env, ctx)
+        local wv, werr = sub(w.cond)
+        if werr then return nil, werr end
+        cv = wv
       end
       if cv ~= NULL and truthy(cv) then
-        return evalExpr(w.val, env, ctx)
+        return sub(w.val)
       end
     end
-    if node.els then return evalExpr(node.els, env, ctx) end
+    if node.els then return sub(node.els) end
     return NULL
   end
 
@@ -1252,7 +1296,12 @@ evalExpr = function(node, env, ctx)
       end
       return NULL
     end
-    local v, err = callScalar(node.name, node.args, env, ctx)
+    -- callScalar 的参数求值失败会 error({__sql_err=...})，在这里接住并转回普通错误
+    local okc, v, err = pcall(callScalar, node.name, node.args, env, ctx)
+    if not okc then
+      if type(v) == "table" and v.__sql_err then return nil, v.__sql_err end
+      error(v, 0)
+    end
     if err then return nil, err end
     return v
   end
@@ -2054,7 +2103,7 @@ function Exec:runStmt(stmt, env)
         end
         sp.keys = {}
         for i, r in ipairs(rows) do
-          local v
+          local v, verr
           if groupRows and groupRows[i] and hasAgg(sp.expr) then
             -- 聚合排序键：在整组行上算一次（分组结果每组一行）
             local g = groupRows[i]
@@ -2064,13 +2113,14 @@ function Exec:runStmt(stmt, env)
             for _, a in ipairs(aggs) do
               self.aggCache[a] = computeAgg(a, g, env, self)
             end
-            v = evalExpr(sp.expr, e2, self)
+            v, verr = evalExpr(sp.expr, e2, self)
             self.aggCache = nil
           else
             local src = srcRows and srcRows[i]
             local e2 = { sources = src and src.sources or {}, outer = env.outer }
-            v = evalExpr(sp.expr, e2, self)
+            v, verr = evalExpr(sp.expr, e2, self)
           end
+          if verr then return nil, verr end
           if v == nil then v = NULL end
           sp.keys[i] = v
         end

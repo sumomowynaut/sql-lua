@@ -220,6 +220,35 @@ err('regexp group rejected', "SELECT 'a' REGEXP '(a|b)'", 'E002')
 ok('backtick identifier ok', 'SELECT `code_name` FROM adventurer LIMIT 1', 'A-2138')
 err('UPDATE still blocked', 'UPDATE adventurer SET age = 1', 'E000')
 
+-- ============================================================
+-- 子表达式错误传播：写错列名时，任何位置都必须报 E004
+-- 之前 evalExpr 的错误在多数调用点被丢掉，错误变成 nil，
+-- 随后被 NULL 短路或 toStr 转成 "nil"，查询静默返回错误结果
+-- （WHERE bogus > 1 曾返回全表 8 行）。
+-- ============================================================
+local UNKNOWN_COL_CASES = {
+  { 'where cmp',     'SELECT * FROM adventurer WHERE bogus = 1' },
+  { 'where and',     'SELECT * FROM adventurer WHERE bogus = 1 AND age > 1' },
+  { 'where or',      'SELECT * FROM adventurer WHERE age > 1 OR bogus = 1' },
+  { 'where not',     'SELECT * FROM adventurer WHERE NOT bogus = 1' },
+  { 'where between', 'SELECT * FROM adventurer WHERE bogus BETWEEN 1 AND 2' },
+  { 'where in',      'SELECT * FROM adventurer WHERE age IN (bogus, 1)' },
+  { 'where like',    "SELECT * FROM adventurer WHERE bogus LIKE 'A%'" },
+  { 'where is null', 'SELECT * FROM adventurer WHERE bogus IS NULL' },
+  { 'case base',     "SELECT CASE bogus WHEN 1 THEN 'a' END FROM adventurer" },
+  { 'case when',     "SELECT CASE WHEN bogus = 1 THEN 'a' ELSE 'b' END FROM adventurer" },
+  { 'arith',         'SELECT bogus + 1 FROM adventurer' },
+  { 'neg',           'SELECT -bogus FROM adventurer' },
+  { 'func arg',      'SELECT UPPER(bogus) FROM adventurer' },
+  { 'cast',          'SELECT CAST(bogus AS CHAR) FROM adventurer' },
+  { 'order by',      'SELECT code_name FROM adventurer ORDER BY bogus' },
+  { 'group by',      'SELECT bogus FROM adventurer GROUP BY bogus' },
+  { 'having',        'SELECT region, COUNT(*) c FROM adventurer GROUP BY region HAVING bogus > 1' },
+}
+for _, c in ipairs(UNKNOWN_COL_CASES) do
+  err('unknown col ' .. c[1], c[2], 'E004')
+end
+
 W(string.format('SQL dialect: %d pass, %d fail\n', pass, fail))
 if fail > 0 then os.exit(1) end
 W('ALL PASS: SQL dialect extensions\n')

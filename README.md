@@ -5,9 +5,9 @@
 [![CI](https://github.com/sumomowynaut/sql-lua/actions/workflows/test.yml/badge.svg)](https://github.com/sumomowynaut/sql-lua/actions/workflows/test.yml)
 [![No Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)]()
 
-一个用纯 Lua 从零实现的 SQL 引擎：**词法分析 → 语法分析 → 执行 → 判题**，零外部依赖，不绑定 [SQLite](https://sqlite.org) / [MySQL](https://dev.mysql.com)。
+用纯 Lua 从零实现的 SQL 引擎：**词法分析 → 语法分析 → 执行 → 判题**。零外部依赖，不绑定 [SQLite](https://sqlite.org) / [MySQL](https://dev.mysql.com)。
 
-为「让用户在游戏里写 SQL」而生：教学关卡、沙箱查询、配置检索、在线判题。
+适用于需要让非程序员写查询的场景：游戏内数据检索、配置表查询、SQL 教学关卡、在线判题。
 
 ```lua
 local E = require('sql_engine')
@@ -31,15 +31,15 @@ print(E.fmt_result(r))
 
 ## 它是什么
 
-一个嵌入式查询引擎：输入 SQL 字符串，输出结果集。引擎核心约 3,800 行纯 Lua，零 C 扩展，可在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) / [fengari](https://github.com/fengari-lua/fengari)（WASM）上运行，数据存在内存的 Lua table 里。
+输入一条 SQL 字符串，输出一个结果集。引擎核心约 3,800 行纯 Lua，无 C 扩展，可在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) / [fengari](https://github.com/fengari-lua/fengari)（WASM）上运行，数据放在内存的 Lua table 里。
 
-它**不是**数据库 —— 没有存储引擎、事务、索引、查询计划和代价优化。它解决的是「让非程序员安全地查一批数据」，不是「替代 [SQLite](https://sqlite.org)」。
+它不是数据库：没有存储引擎、事务、索引、查询计划和代价优化。如果你的需求是持久化、并发或大数据量分析，[SQLite](https://sqlite.org) 是更合适的选择。
 
 > 本引擎最初为《原神》千星奇域的「SQL 委托簿」教学关卡而写，现已抽离为不依赖任何游戏 API 的独立库。
 >
 > 想看代码？直接跳到 [src/modules](src/modules)，或先跑 [examples/basic.lua](examples/basic.lua)。
 
-## 能力
+## 支持的功能
 
 ### 语法
 
@@ -64,7 +64,7 @@ print(E.fmt_result(r))
 
 ### 判题器（独立模块）
 
-[`sql_judge`](src/modules/sql_judge.lua) 只做「两份结果集是否等价」，不依赖执行引擎。做 SQL 教学 / 在线判题 / 面试题的产品可以单独拿走。
+[`sql_judge`](src/modules/sql_judge.lua) 只负责比较两份结果集，不依赖执行引擎，可以单独使用。
 
 ```lua
 local J = require('sql_judge')
@@ -74,14 +74,16 @@ local ok, diff = J.judge(playerResult, expectedResult, ordered)
 -- diff = "第 2 行第 3 列不对：应该是 26，你的是 25"
 ```
 
-判等口径：
+比较规则：
 
 - 列名大小写不敏感
 - 数值与纯数字字符串按数值比（`3.5` == `"3.50"`）
 - `NULL` 只与 `NULL` 相等
-- `ordered = false` 时忽略行序（多集比较）——玩家写 `JOIN` 还是子查询、`ORDER BY 1` 还是列名，都能判对
+- `ordered = false` 时忽略行序——写 `JOIN` 还是子查询、`ORDER BY 1` 还是列名，结果相同即判对
 
-## 为什么用这个而不是 SQLite
+## 与 SQLite 的取舍
+
+两者解决的问题不同，不是替代关系。
 
 | | SQL-lua | [lsqlite3](https://github.com/LuaDist/lsqlite3) |
 |---|---|---|
@@ -93,13 +95,21 @@ local ok, diff = J.judge(playerResult, expectedResult, ordered)
 | 性能 | 5,000 行 GROUP BY 约 26 ms | 快 1–2 个数量级 |
 | 功能完整度 | MySQL 方言子集 | 完整 SQL |
 
-**错误信息是刻意的产品设计**，不是随手写的：
+选择 SQL-lua 的典型理由：宿主环境不能编译 C 扩展（如游戏沙箱、浏览器 WASM），或者需要给最终用户看中文的、能指出错在哪一列的报错。
+
+选择 SQLite 的典型理由：需要持久化、事务、索引，或者数据量超过几万行。
+
+## 错误信息
+
+报错面向使用者，每条都带位置、原因和下一步该怎么做：
 
 ```
 台账提示｜「adventurer」里没有「code_nam」这一栏
 是不是想写 code_name？可用列：adv_id、code_name、gender、age、region...
 （第 18 个字符附近）
 ```
+
+表名和列名写错时，引擎会算编辑距离给出最接近的候选，并列出可用的表名或列名。
 
 八类错误码：
 
@@ -114,35 +124,34 @@ local ok, diff = J.judge(playerResult, expectedResult, ordered)
 | `E006` | 资源超限 | SQL 超过 600 字符、括号超过 8 层、执行步数超限 |
 | `E999` | 运行时兜底 | 引擎内部异常（设 `M.DEBUG = true` 可看到真实报错） |
 
-注释（`--` 与 `/* */`）**会被明确拒绝**并报 `E001`，不会被静默当成减法或其它语法。
+注释（`--` 与 `/* */`）会直接报 `E001`，不会被静默当成减法或其它语法。
 
-## 限制（Limitations）
+## 限制
 
-**主动列出，避免误解：**
-
-| 未支持 | 说明 |
+| 未支持 | 替代写法 |
 |---|---|
-| `INSERT` / `UPDATE` / `DELETE` / `DDL` | 只读引擎。安全层明确拒绝并给出提示，不是遗漏 |
-| `FULL OUTER JOIN` | 可用两次 `LEFT JOIN` + `UNION` 替代 |
-| `WITH` CTE | 用派生表 `FROM (SELECT ...) t` |
-| `= ANY` / `> ALL` 子查询多值比较 | 用 `IN` / `EXISTS` |
-| `RANGE` 帧的多列 / 非数值排序键 | 退回 `ROWS`（按行偏移）语义；单列数值键才是按值 |
-| 索引 / 查询计划 / 代价优化 | 纯嵌套循环，无优化器 |
-| 事务 / 并发 / 持久化 | 内存表，无存储层 |
-| 注释 `--` / `/* */` | 词法层不支持 |
+| `INSERT` / `UPDATE` / `DELETE` / `DDL` | 只读引擎，写操作会被安全层拒绝 |
+| `FULL OUTER JOIN` | 两次 `LEFT JOIN` + `UNION` |
+| `WITH` CTE | 派生表 `FROM (SELECT ...) t` |
+| `= ANY` / `> ALL` | `IN` / `EXISTS` |
+| `RANGE` 帧的多列 / 非数值排序键 | 退回 `ROWS`（按行偏移）语义；只有单列数值键才按值 |
+| 索引 / 查询计划 / 代价优化 | 无，纯嵌套循环 |
+| 事务 / 并发 / 持久化 | 无，数据在内存 |
+| 注释 `--` / `/* */` | 不支持，会报错 |
 
-**性能边界**：嵌套循环 + 全表扫描。5,000 行规模 25–55 ms 可接受；10 万行以上会明显吃力。不要用于分析型负载。需要这类能力时，[SQLite](https://sqlite.org) 或 [lsqlite3](https://github.com/LuaDist/lsqlite3) 更合适。
+**性能**：嵌套循环 + 全表扫描，5,000 行规模 25–55 ms。十万行以上明显变慢，不适合分析型负载。
+
+**全局变量**：为适配无 `require` 的沙箱，加载时会写入 `MODS` 和 `myRequire`（见安装一节）。嵌入其他宿主程序时，建议在自己的命名空间里包一层。
 
 ## 安装
-
-单文件复制即可（无依赖）：
 
 ```bash
 git clone https://github.com/sumomowynaut/sql-lua
 ```
 
-模块在 `src/modules/` 下，用 `MODS` 表 + 假 `require` 内联，适配没有 `require` 的沙箱环境（如游戏内脚本）。
-在普通 Lua 里加载的最小引导代码见 [`examples/basic.lua`](examples/basic.lua)：
+模块位于 `src/modules/`，通过 `MODS` 表和替代版 `require` 相互引用，因此在没有 `require` 的沙箱环境（如游戏内嵌脚本）中也能加载。
+
+在普通 Lua 里加载的完整引导代码见 [`examples/basic.lua`](examples/basic.lua)，核心部分如下：
 
 ```lua
 local MODS = {}
@@ -169,9 +178,9 @@ lua tools/verify_sql_dialect.lua .   # 68 条方言断言
 lua examples/basic.lua               # 可运行示例
 ```
 
-CI 在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) 三个版本上跑同一组断言（见 [.github/workflows/test.yml](.github/workflows/test.yml)）。
+CI 在 [Lua 5.3](https://www.lua.org/manual/5.3/) / [Lua 5.4](https://www.lua.org/manual/5.4/) / [LuaJIT](https://luajit.org) 三个版本上运行同一组断言（配置见 [.github/workflows/test.yml](.github/workflows/test.yml)）。
 
-每条 README 里声称的能力都有对应断言，改动引擎后跑一遍即可确认没有回归。
+README 里提到的能力都有对应断言覆盖，改动引擎后跑一遍即可确认没有回归。
 
 ## 目录
 

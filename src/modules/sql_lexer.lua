@@ -107,6 +107,18 @@ function M.tokenize(sql)
     if c:match("%s") then
       i = i + 1
 
+    -- 注释：本引擎不支持注释，必须明确报错。
+    -- 之前没有这一支，`SELECT 1 -- 1` 会被当成 1 - (-1) 静默算成 2，
+    -- 教学场景里这是最危险的一类失败（不报错但算错）。
+    elseif c == "-" and sql:sub(i + 1, i + 1) == "-" then
+      return nil, fail("E001", "本引擎不支持注释（-- 或 /* */）",
+        byteToCharPos(sql, i),
+        "把注释删掉再运行；注释里的文字会被当成 SQL 的一部分")
+    elseif c == "/" and sql:sub(i + 1, i + 1) == "*" then
+      return nil, fail("E001", "本引擎不支持注释（-- 或 /* */）",
+        byteToCharPos(sql, i),
+        "把注释删掉再运行；注释里的文字会被当成 SQL 的一部分")
+
     -- 单引号字符串
     elseif c == "'" then
       local startByte = i
@@ -288,7 +300,9 @@ function M.safety(toks)
     elseif t.t == "sym" and t.v == ")" then
       if parenDepth > 0 then parenDepth = parenDepth - 1 end
     end
-    if t.t == "kw" or t.t == "word" then
+    -- 反引号标识符（quoted=true）是被显式转义的列名/表名，不是 SQL 关键字，
+    -- 跳过黑名单：`update` 作为列名是合法的，不该被当成 UPDATE 语句拦掉。
+    if (t.t == "kw" or t.t == "word") and not t.quoted then
       local up = t.v:upper()
       if FORBIDDEN[up] then
         -- REPLACE(str, from, to) 是标量函数，不是 REPLACE INTO 语句：

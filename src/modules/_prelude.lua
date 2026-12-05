@@ -1,9 +1,12 @@
 --[[
-  main.bundle.lua —— 提瓦特 SQL 委托簿 · 单文件打包版
+  模块引导层 —— MODS 表 + 假 require
 
-  由 tools/gen_bundle.py 自动生成，请勿手改。
-  把 data_tables / sql_lexer / sql_parser / sql_exec / sql_engine /
-  questions / session 全部内联进一个脚本，避免千星 require 导入根路径问题。
+  引擎各模块写成 MODS["name"] = (function() ... end)() 的形式，
+  由这里提供的 myRequire 互相引用，从而在「没有 require 的沙箱环境」
+  （例如游戏内嵌 Lua）里也能加载。
+
+  在普通 Lua 里使用时，可以照 examples/basic.lua 的写法：
+  先定义 MODS 与 myRequire，再依次 loadfile 各模块。
 ]]
 
 -- ============================================================

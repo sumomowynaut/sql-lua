@@ -199,6 +199,27 @@ ok('rows row semantics', 'SELECT COUNT(*) OVER (ORDER BY age ROWS BETWEEN 1 PREC
 ok('range unbounded preceding', 'SELECT SUM(age) OVER (ORDER BY age RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM adventurer ORDER BY age LIMIT 2',
    'NULL | 20')
 
+-- ============================================================
+-- 静默错误防护：这些写法以前会「不报错但算错」，必须明确拒绝
+-- ============================================================
+
+-- -- 注释：以前被当成减法，SELECT 1 -- 1 静默算成 2
+err('comment -- rejected', 'SELECT 1 -- 1', 'E001')
+err('comment -- with chinese', 'SELECT age -- 年龄 FROM adventurer', 'E001')
+err('comment /* */ rejected', 'SELECT 1 /* x */', 'E001')
+
+-- || ：以前落进 cmp 的未知分支返回 NULL
+err('|| rejected', 'SELECT 1 || 2', 'E002')
+err("|| string rejected", "SELECT 'a' || 'b'", 'E002')
+ok('OR still works', 'SELECT 1 OR 0', 'true')
+
+-- 正则分组：以前被当字面量转义，静默给错结果
+err('regexp group rejected', "SELECT 'a' REGEXP '(a|b)'", 'E002')
+
+-- 反引号标识符不该命中黑名单
+ok('backtick identifier ok', 'SELECT `code_name` FROM adventurer LIMIT 1', 'A-2138')
+err('UPDATE still blocked', 'UPDATE adventurer SET age = 1', 'E000')
+
 W(string.format('SQL dialect: %d pass, %d fail\n', pass, fail))
 if fail > 0 then os.exit(1) end
 W('ALL PASS: SQL dialect extensions\n')

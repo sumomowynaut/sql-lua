@@ -118,10 +118,53 @@ local function likeToLua(pat)
 end
 
 --[[
+  按顶层 | 拆分交替分支（跳过 [..] 字符类与 \ 转义）。
+  返回 分支数组；遇到括号分组返回 nil（本引擎不支持分组，见下）。
+  Lua pattern 没有 | 交替，只能在调用层拆成多个 pattern 分别匹配。
+]]
+local function regexpSplitBranches(pat)
+  local parts, buf = {}, {}
+  local i, n = 1, #pat
+  while i <= n do
+    local c = pat:sub(i, i)
+    if c == "\\" then
+      buf[#buf + 1] = c
+      if i + 1 <= n then buf[#buf + 1] = pat:sub(i + 1, i + 1) end
+      i = i + 2
+    elseif c == "[" then
+      local j = i + 1
+      if pat:sub(j, j) == "^" then j = j + 1 end
+      if pat:sub(j, j) == "]" then j = j + 1 end
+      while j <= n and pat:sub(j, j) ~= "]" do
+        if pat:sub(j, j) == "\\" then j = j + 1 end
+        j = j + 1
+      end
+      if j > n then return nil, "字符类没有闭合的 ]" end
+      buf[#buf + 1] = pat:sub(i, j)
+      i = j + 1
+    elseif c == "(" or c == ")" then
+      -- 当前 regexpToLua 把括号当字面量转义，而 MySQL 里是分组。
+      -- 与其静默给出不同结果，不如明确拒绝。
+      return nil, "不支持正则分组（括号）；需要「或」请直接在顶层用 |"
+    elseif c == "|" then
+      parts[#parts + 1] = table.concat(buf)
+      buf = {}
+      i = i + 1
+    else
+      buf[#buf + 1] = c
+      i = i + 1
+    end
+  end
+  parts[#parts + 1] = table.concat(buf)
+  return parts
+end
+
+--[[
   MySQL REGEXP 的极小子集 -> Lua pattern。
   卷一只有 Q019 用到：
     '^[1-9][0-9]{2}-?[0-9]{3}-?[0-9]{4}$'
   支持：字符类 [..]（含 a-b 区间）、{n} 量词、? + * 量词、^ $ 锚点、. 通配。
+  顶层 | 交替由 regexpSplitBranches 在调用层处理（Lua pattern 无交替）。
 
   实现要点：Lua 的 pattern 没有 {n} 量词，必须把「原子{3}」展开成「原子原子原子」。
   这一步在生成 pattern 字符串时就完成，不能留给 Lua 解析。
@@ -1132,16 +1175,25 @@ evalExpr = function(node, env, ctx)
     if node.op == "LIKE" then
       r = s:lower():match(likeToLua(pat:lower())) ~= nil
     else
-      local lp = regexpToLua(pat)
-      if not lp then
-        return nil, fail("E002", "这条正则写法暂不支持", node.pat and node.pat.pos,
+      -- 顶层 | 交替：拆成多个分支，任一命中即算匹配（MySQL 语义）
+      local branches, splitErr = regexpSplitBranches(pat)
+      if not branches then
+        return nil, fail("E002", "这条正则写法暂不支持：" .. splitErr, node.pat and node.pat.pos,
           "本题只需匹配数字与连字符，参考知识点卡里的写法")
       end
-      local ok, res = pcall(string.match, s, lp)
-      if not ok then
-        return nil, fail("E002", "这条正则写法暂不支持", node.pat and node.pat.pos)
+      r = false
+      for _, branch in ipairs(branches) do
+        local lp = regexpToLua(branch)
+        if not lp then
+          return nil, fail("E002", "这条正则写法暂不支持", node.pat and node.pat.pos,
+            "本题只需匹配数字与连字符，参考知识点卡里的写法")
+        end
+        local ok, res = pcall(string.match, s, lp)
+        if not ok then
+          return nil, fail("E002", "这条正则写法暂不支持", node.pat and node.pat.pos)
+        end
+        if res ~= nil then r = true; break end
       end
-      r = res ~= nil
     end
     if node.neg then return not r end
     return r

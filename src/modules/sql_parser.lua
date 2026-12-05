@@ -576,12 +576,21 @@ function M.parse(toks)
     end
     if neg then p = save end
 
-    -- 比较运算符
-    if isOpAny() then
-      local op = take().v
+    -- 比较运算符：只接受六个比较符。
+    -- 之前用 isOpAny() 全盘接收，`1 || 2` 会被当成比较运算、在 exec 里掉出分支返回 NULL，
+    -- 静默给出错误结果。现在不认识的运算符在这里就报错。
+    local CMP_OPS = { ["="] = true, ["<>"] = true, ["!="] = true,
+                      [">"] = true, ["<"] = true, [">="] = true, ["<="] = true }
+    local opTok = peek()
+    if opTok and opTok.t == "op" then
+      if not CMP_OPS[opTok.v] then
+        return nil, fail("E002", "不支持的运算符：" .. tostring(opTok.v), opTok.pos,
+          "比较请用 = <> != > < >= <=；字符串拼接请用 CONCAT(a, b)")
+      end
+      take()
       local right, e = parseAdd()
       if e then return nil, e end
-      return { k = "cmp", op = op, a = left, b = right }
+      return { k = "cmp", op = opTok.v, a = left, b = right }
     end
 
     return left

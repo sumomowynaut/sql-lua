@@ -1,0 +1,42 @@
+name: test
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        lua: ['5.3', '5.4', 'luajit']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua ${{ matrix.lua }}
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: ${{ matrix.lua }}
+
+      - name: 42 道教学题回归
+        run: lua tools/verify_q042.lua .
+
+      - name: SQL 方言断言
+        run: lua tools/verify_sql_dialect.lua .
+
+      - name: 可运行示例
+        run: lua examples/basic.lua
+
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: '5.4'
+      - name: 全部 Lua 文件语法检查
+        run: |
+          for f in $(find src tools examples -name '*.lua'); do
+            luac -p "$f" || exit 1
+          done

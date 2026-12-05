@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 构建产物
+build/
+out/
+
+# 派生数据（由 extracted 源重新生成）
+extracted/gia-snapshot.json
+
+# 模拟器存档（本地状态，含工程 guid）
+simulator/*.save.json
+
+# 截图（体积大，按需保留）
+records/shots/
+
+# AI 工具本地记忆（含个人路径与工作习惯）
+.dsh/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp

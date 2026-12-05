@@ -1,0 +1,178 @@
+# SQL-lua — 纯 Lua 的 SQL 查询引擎
+
+一个用纯 Lua 从零实现的 SQL 引擎：**词法分析 → 语法分析 → 执行 → 判题**，零外部依赖，不绑定 SQLite / MySQL。
+
+为「让用户在游戏里写 SQL」而生：教学关卡、沙箱查询、配置检索、在线判题。
+
+```lua
+local E = require('sql_engine')
+
+local r = E.run([[
+  SELECT a.region, COUNT(*) AS n, ROUND(AVG(a.age), 1) AS avg_age
+  FROM adventurer a
+  JOIN commission c ON a.adv_id = c.adv_id
+  WHERE c.status = 'done'
+  GROUP BY a.region
+  HAVING n >= 2
+  ORDER BY n DESC, avg_age DESC
+]])
+
+print(E.fmt_result(r))
+-- region | n | avg_age
+-- 蒙德    | 5 | 20.6
+-- 璃月    | 3 | 23
+-- 枫丹    | 2 | 26
+```
+
+## 它是什么 / 不是什么
+
+**是**：一个嵌入式 SELECT 查询引擎，把 SQL 字符串变成结果集。约 3,600 行纯 Lua，无 C 扩展，可在 Lua 5.3 / 5.4 / LuaJIT / fengari（WASM）下运行。
+
+**不是**：数据库。没有存储引擎、事务、索引、查询计划、代价优化。数据是内存里的 Lua table。
+
+> 定位很重要：把它当「Lua 版 SQLite」会失望，把它当「让非程序员安全查询游戏/应用数据的引擎」会好用。
+
+> 本引擎最初为《原神》千星奇域的「SQL 委托簿」教学关卡而写，现已抽离为不依赖任何游戏 API 的独立库。
+
+## 能力
+
+### 语法
+
+| 类别 | 支持 |
+|---|---|
+| 查询 | `SELECT` / `DISTINCT` / `FROM` / `WHERE` / `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET` |
+| 连接 | `JOIN` / `INNER JOIN` / `LEFT [OUTER] JOIN` / `RIGHT [OUTER] JOIN` / `CROSS JOIN` / 逗号连接 |
+| 集合 | `UNION` / `UNION ALL` |
+| 子查询 | 标量子查询、`IN (子查询)`、`EXISTS`、派生表 `FROM (SELECT ...) t`、相关子查询 |
+| 条件 | `AND` / `OR` / `NOT` / `IN` / `BETWEEN` / `LIKE` / `REGEXP` / `IS [NOT] NULL` / `CASE WHEN` |
+| 窗口 | `ROW_NUMBER` / `RANK` / `DENSE_RANK` / `SUM` / `AVG` / `COUNT` / `MAX` / `MIN` `OVER (PARTITION BY ... ORDER BY ... ROWS/RANGE ...)` |
+| 分页 | `LIMIT n` / `LIMIT n OFFSET m` / `LIMIT m, n` |
+
+### 函数
+
+- 聚合：`COUNT` `SUM` `AVG` `MAX` `MIN` `GROUP_CONCAT`（均支持 `DISTINCT`）
+- 数值：`ABS` `CEIL` `CEILING` `FLOOR` `ROUND` `MOD` `POWER` `SQRT`
+- 字符串：`LENGTH` `CHAR_LENGTH` `UPPER` `LOWER` `TRIM` `LTRIM` `RTRIM` `CONCAT` `SUBSTRING` `SUBSTR` `LEFT` `RIGHT` `REPLACE` `SUBSTRING_INDEX`
+- 日期：`DAY` `MONTH` `YEAR` `DAYOFMONTH` `DATE` `DATE_ADD` `DATE_SUB` `DATEDIFF` `DATE_FORMAT` `WEEKDAY` `DAYOFWEEK`
+- 条件：`IF` `IFNULL` `COALESCE` `NULLIF`
+- 类型：`CAST(expr AS CHAR / SIGNED / UNSIGNED / DECIMAL(n,d) / FLOAT / DOUBLE / REAL / DATE / JSON)`
+
+### 判题器（独立模块）
+
+`sql_judge` 只做「两份结果集是否等价」，不依赖执行引擎。做 SQL 教学 / 在线判题 / 面试题的产品可以单独拿走。
+
+```lua
+local J = require('sql_judge')
+
+local ok, diff = J.judge(playerResult, expectedResult, ordered)
+-- ok = false
+-- diff = "第 2 行第 3 列不对：应该是 26，你的是 25"
+```
+
+判等口径：
+
+- 列名大小写不敏感
+- 数值与纯数字字符串按数值比（`3.5` == `"3.50"`）
+- `NULL` 只与 `NULL` 相等
+- `ordered = false` 时忽略行序（多集比较）——玩家写 `JOIN` 还是子查询、`ORDER BY 1` 还是列名，都能判对
+
+## 为什么用这个而不是 SQLite
+
+| | SQL-lua | lsqlite3 |
+|---|---|---|
+| 依赖 | 纯 Lua，零依赖 | C 扩展，需编译 |
+| 可移植 | 任意 Lua 运行时（含 fengari/WASM） | 需原生编译 |
+| 错误信息 | 中文、带字符位置、可操作提示 | 英文、语法错误 |
+| 自动补全建议 | 表名/列名写错会算编辑距离提示 | 无 |
+| 安全层 | 内置只读拦截、长度/步数/括号上限 | 需自行包装 |
+| 性能 | 5,000 行 GROUP BY 约 26 ms | 快 1–2 个数量级 |
+| 功能完整度 | MySQL 方言子集 | 完整 SQL |
+
+**错误信息是刻意的产品设计**，不是随手写的：
+
+```
+台账提示｜「adventurer」里没有「code_nam」这一栏
+是不是想写 code_name？可用列：adv_id、code_name、gender、age、region...
+（第 18 个字符附近）
+```
+
+六类错误码：`E001` 词法 / `E002` 语法 / `E003` 表不存在 / `E004` 列不存在 / `E005` 类型不匹配 / `E006` 资源超限。
+
+## 限制（Limitations）
+
+**主动列出，避免误解：**
+
+| 未支持 | 说明 |
+|---|---|
+| `INSERT` / `UPDATE` / `DELETE` / `DDL` | 只读引擎。安全层明确拒绝并给出提示，不是遗漏 |
+| `FULL OUTER JOIN` | 可用两次 `LEFT JOIN` + `UNION` 替代 |
+| `WITH` CTE | 用派生表 `FROM (SELECT ...) t` |
+| `= ANY` / `> ALL` 子查询多值比较 | 用 `IN` / `EXISTS` |
+| `RANGE` 帧的多列 / 非数值排序键 | 退回 `ROWS`（按行偏移）语义；单列数值键才是按值 |
+| 索引 / 查询计划 / 代价优化 | 纯嵌套循环，无优化器 |
+| 事务 / 并发 / 持久化 | 内存表，无存储层 |
+| 注释 `--` / `/* */` | 词法层不支持 |
+
+**性能边界**：嵌套循环 + 全表扫描。5,000 行规模 25–55 ms 可接受；10 万行以上会明显吃力。不要用于分析型负载。
+
+## 安装
+
+单文件复制即可（无依赖）：
+
+```bash
+git clone https://github.com/sumomowynaut/sql-lua
+```
+
+模块在 `src/modules/` 下，用 `MODS` 表 + 假 `require` 内联，适配没有 `require` 的沙箱环境（如游戏内脚本）。
+在普通 Lua 里加载的最小引导代码见 [`examples/basic.lua`](examples/basic.lua)：
+
+```lua
+local MODS = {}
+_G.MODS = MODS
+local function myRequire(name) return MODS[(name:match('([%w_]+)$'))] end
+_G.myRequire = myRequire
+_G.require = myRequire
+_G.Color = function() return {} end
+_G.printerr = function() end
+
+for _, m in ipairs({ 'data_tables', 'sql_lexer', 'sql_parser', 'sql_exec', 'sql_judge', 'sql_engine' }) do
+  assert(loadfile('src/modules/' .. m .. '.lua'))()
+end
+
+local E = MODS.sql_engine
+print(E.fmt_result(E.run('SELECT code_name, age FROM adventurer ORDER BY age LIMIT 3')))
+```
+
+## 测试
+
+```bash
+lua tools/verify_q042.lua .          # 42 道教学题全量回归
+lua tools/verify_sql_dialect.lua .   # 59 条方言断言
+lua examples/basic.lua               # 可运行示例
+```
+
+CI 在 Lua 5.3 / 5.4 / LuaJIT 三个版本上跑同一组断言（见 `.github/workflows/test.yml`）。
+
+每条 README 里声称的能力都有对应断言，改动引擎后跑一遍即可确认没有回归。
+
+## 目录
+
+```
+src/modules/
+  sql_lexer.lua     词法分析（UTF-8 感知、关键字表、安全拦截）
+  sql_parser.lua    递归下降语法分析 → AST
+  sql_exec.lua      关系代数执行（JOIN / 分组 / 窗口 / 集合运算）
+  sql_judge.lua     结果集判题器（独立模块）
+  sql_engine.lua    对外入口（run / judge / fmt_result）
+  data_tables.lua   示例数据集（14 张表）
+  questions.lua     42 道教学题（含参考答案与预期结果）
+tools/              构建与门禁
+```
+
+## 许可
+
+MIT
+
+---
+
+本项目为独立实现，未使用任何第三方 SQL 引擎代码。
